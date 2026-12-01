@@ -209,3 +209,20 @@
   }
 }
 
+
+/* Economic calendar countdown + 5-requirement checklist */
+.calendar-focus { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.calendar-focus > div:first-child { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 200px; }
+.countdown { font-family: 'Manrope', sans-serif; font-size: 28px; font-weight: 700; letter-spacing: -0.5px; color: var(--mint); font-variant-numeric: tabular-nums; }
+.calendar-warning { color: #e1a0a3; background: #35232966; border: 1px solid #623942; border-radius: 6px; padding: 8px 12px; }
+.calendar-last { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.calendar-actual label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: #96adbd; }
+.calendar-actual { align-items: flex-end; }
+.calendar-verdict span { font-size: 12px; }
+.entry-checklist { background: #0d151c; border: 1px solid #25313b; border-radius: 7px; padding: 10px 12px; margin: 10px 0; }
+.entry-checklist ul { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.entry-checklist li { display: grid; grid-template-columns: 16px 170px 1fr; gap: 8px; align-items: start; font-size: 11px; }
+.entry-checklist li span { color: #8fa6b5; }
+.entry-checklist li.pass svg { color: var(--mint); }
+.entry-checklist li.fail svg { color: var(--red); }
+

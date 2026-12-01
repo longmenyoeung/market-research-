@@ -15,6 +15,14 @@ Bodies, cookies and credentials are prohibited. The stream connector constructs 
 a validated public candle URL (`wss://fstream.binance.com/market/ws/...`) and sends no
 application messages; protocol ping/pong is allowed.
 
+Non-exchange public reads are limited to exact-URL allowlists enforced by an httpx
+request hook before transport: the news RSS feeds in `services/news_scanner.py` and
+the economic calendar `https://nfs.faireconomy.media/ff_calendar_thisweek.json` in
+`services/economic_calendar.py`. Both are GET-only, credential-free, no redirects, no
+environment proxy, with short timeouts. Failures fall back to the last saved copy and
+are flagged stale. User-entered release actuals are stored locally and never sent out.
+Calendar verdicts and the 5-requirement entry checklist are analysis text only.
+
 No alternate host, redirect following or environment proxy is supported. Health is
 public process liveness and never checks the exchange. If `MCA_API_KEY` is set, all
 other API routes and receive-only candle WebSockets require that application key;

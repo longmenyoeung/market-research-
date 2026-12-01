@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, BarChart3, Calculator, Newspaper, RefreshCw, Sparkles } from 'lucide-react';
 import { api, post, localTime, number, price, queryString } from '../api.js';
 import { Badge, Busy, Empty, ErrorBox, Field } from './Common.jsx';
+import EconomicCalendarPanel, { EntryChecklist } from './EconomicCalendarPanel.jsx';
 import './NewsScanner.css';
 
 export const FOCUSED_COINS = [
@@ -186,6 +187,8 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
         )}
       </section>
 
+      <EconomicCalendarPanel onChanged={() => runScan({ fetchLiveRss: false, headlinesText: customText })} />
+
       <div className="news-signal-grid">
         {signals.map(sig => {
           const actionClass = sig.action.toLowerCase();
@@ -213,6 +216,8 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
               </div>
 
               <p>{sig.decision_summary}</p>
+
+              <EntryChecklist checklist={sig.checklist} direction={sig.checklist_direction} />
 
               <div className="signal-metrics-row">
                 <div>

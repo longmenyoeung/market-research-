@@ -78,6 +78,20 @@ with technical indicators (EMA trend, RSI, MACD, ADX, support/resistance, and
 ATR) to see when to **BUY** and when to **SELL**, complete with Entry, Stop Loss,
 and 1R/2R/3R Take-Profit reference levels.
 
+**News countdown and 5-requirement entry gate:** the News bot scan page shows a
+live countdown to the next high-impact USD event from the public ForexFactory weekly
+calendar (`GET /api/v1/news/calendar`). Status is UPCOMING, BLACKOUT (30 min before
+to 15 min after release) or RELEASED. After release, type the actual value (for
+example `0.3%`, `250K`, `4.25%`) to get a gold BUY/SELL verdict
+(`POST /api/v1/news/calendar/{event_id}/actual`). The verdict is BUY or SELL only
+when the actual-vs-forecast surprise and the first closed XAUTUSDT 5m candles agree.
+Otherwise it is WAIT. Without an actual it uses the price reaction alone at lower
+confidence. BTC/ETH get a half-weight bias. Every coin card also shows a
+5-item checklist. BUY or SELL appears only when all 5 pass: higher-timeframe
+EMA50/EMA200 trend (4h, or 1d for 4h entries), price vs EMA50 and VWAP, RSI
+(50-75 buy, 25-50 sell) with MACD histogram sign, last volume above its 20-bar
+average, and no news blackout or opposing news. Analysis only; you trade manually.
+
 **BUY / SELL indicator:** open the new sidebar page to build a chart with
 EMA overlays, RSI/MACD/ATR panels, past BUY/SELL arrows, support/resistance and
 structure drawings. Select a past marker to draw its hypothetical close
