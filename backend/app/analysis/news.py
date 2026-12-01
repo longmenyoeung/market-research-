@@ -356,7 +356,71 @@ def aggregate_asset_news(symbol: str, analyzed_items: list[dict]) -> dict:
     }
 
 
-def combine_news_and_technicals(symbol: str, news_summary: dict, tech: dict) -> dict:
+def _num(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def entry_checklist(direction: str, tech: dict, news_summary: dict, news_context: dict | None = None,
+                    symbol: str | None = None) -> list[dict]:
+    """The 5 requirements that must ALL pass before a BUY or SELL is shown. Missing data fails a rule."""
+    buy = direction == "BUY"
+    side = "buy" if buy else "sell"
+    ctx = news_context or {}
+    checks: list[dict] = []
+
+    htf = tech.get("htf") or {}
+    h_fast, h_slow = _num(htf.get("ema_50")), _num(htf.get("ema_200"))
+    if h_fast is None or h_slow is None:
+        checks.append({"name": "Higher-timeframe trend", "passed": False,
+                       "detail": f"{htf.get('timeframe', 'Higher timeframe')} EMA50/EMA200 unavailable."})
+    else:
+        ok = h_fast > h_slow if buy else h_fast < h_slow
+        checks.append({"name": "Higher-timeframe trend", "passed": ok,
+                       "detail": f"{htf.get('timeframe')} EMA50 {h_fast:.2f} {'>' if h_fast > h_slow else '<='} EMA200 {h_slow:.2f}."})
+
+    price, ema50, vwap = _num(tech.get("last_price")), _num(tech.get("ema_50")), _num(tech.get("vwap"))
+    if price is None or ema50 is None or vwap is None:
+        checks.append({"name": "Price vs EMA50 and VWAP", "passed": False, "detail": "Price, EMA50 or VWAP unavailable."})
+    else:
+        ok = (price > ema50 and price > vwap) if buy else (price < ema50 and price < vwap)
+        checks.append({"name": "Price vs EMA50 and VWAP", "passed": ok,
+                       "detail": f"Price {price:g} vs EMA50 {ema50:.2f} and VWAP {vwap:.2f} "
+                                 f"(needs {'above' if buy else 'below'} both)."})
+
+    rsi, hist = _num(tech.get("rsi")), _num(tech.get("macd_hist"))
+    if rsi is None or hist is None:
+        checks.append({"name": "Momentum (RSI + MACD)", "passed": False, "detail": "RSI or MACD histogram unavailable."})
+    else:
+        ok = (50 < rsi <= 75 and hist > 0) if buy else (25 <= rsi < 50 and hist < 0)
+        need = "RSI 50-75 and MACD hist > 0" if buy else "RSI 25-50 and MACD hist < 0"
+        checks.append({"name": "Momentum (RSI + MACD)", "passed": ok,
+                       "detail": f"RSI {rsi:.1f}, MACD hist {hist:+.4g} (needs {need})."})
+
+    volume, volume_ma = _num(tech.get("volume")), _num(tech.get("volume_ma"))
+    if volume is None or volume_ma is None or volume_ma <= 0:
+        checks.append({"name": "Volume above 20-bar average", "passed": False, "detail": "Volume average unavailable."})
+    else:
+        checks.append({"name": "Volume above 20-bar average", "passed": volume > volume_ma,
+                       "detail": f"Last closed volume {volume:.4g} is {volume / volume_ma:.2f}x the 20-bar average."})
+
+    problems: list[str] = []
+    if ctx.get("blackout_active"):
+        event = ctx.get("blackout_event") or {}
+        problems.append(f"news blackout: {event.get('title', 'high-impact USD event')}")
+    sentiment = news_summary.get("sentiment")
+    if (buy and sentiment == "BEARISH") or (not buy and sentiment == "BULLISH"):
+        problems.append(f"news sentiment is {sentiment}")
+    verdict = ctx.get("gold_verdict") if symbol == "XAUTUSDT" else (ctx.get("crypto_bias") or {}).get(symbol or "")
+    verdict_side = (verdict or {}).get("verdict")
+    if verdict_side in ("BUY", "SELL") and verdict_side != direction:
+        problems.append(f"post-release verdict is {verdict_side}")
+    checks.append({"name": "News filter", "passed": not problems,
+                   "detail": "No blackout and news does not oppose the " + side + "." if not problems
+                   else "Blocked: " + "; ".join(problems) + "."})
+    return checks
+
+
+def combine_news_and_technicals(symbol: str, news_summary: dict, tech: dict, news_context: dict | None = None) -> dict:
     """Combine News Sentiment + Technical Analysis to tell when to BUY and when to SELL."""
     meta = ASSET_METADATA.get(symbol, {"name": symbol, "short": symbol, "khmer": symbol, "symbol": symbol})
     news_sentiment = news_summary["sentiment"]
@@ -422,6 +486,20 @@ def combine_news_and_technicals(symbol: str, news_summary: dict, tech: dict) -> 
     else:
         action = "WAIT"
         alignment = "NEUTRAL / WAIT FOR CONFIRMATION"
+
+    # 5-requirement entry gate: a BUY/SELL survives only when every rule passes.
+    if action in ("BUY", "SELL"):
+        candidate = action
+    elif technical_bias == "BULLISH" or (technical_bias != "BEARISH" and long_score > short_score):
+        candidate = "BUY"
+    else:
+        candidate = "SELL"
+    checklist = entry_checklist(candidate, tech, news_summary, news_context, symbol)
+    passed_count = sum(1 for c in checklist if c["passed"])
+    if action in ("BUY", "SELL") and passed_count < len(checklist):
+        failed = ", ".join(c["name"] for c in checklist if not c["passed"])
+        alignment = f"WAIT: {candidate} needs 5/5 requirements ({passed_count}/5 passed; failed: {failed})"
+        action = "WAIT"
 
     last_price = tech.get("last_price")
     atr = tech.get("atr")
@@ -520,5 +598,13 @@ def combine_news_and_technicals(symbol: str, news_summary: dict, tech: dict) -> 
         },
         "buy_plan": buy_plan,
         "sell_plan": sell_plan,
+        "checklist_direction": candidate,
+        "checklist": checklist,
+        "requirements_passed": f"{passed_count}/{len(checklist)}",
+        "requirements_met": passed_count == len(checklist),
+        "next_event": (news_context or {}).get("next_event"),
+        "news_blackout": bool((news_context or {}).get("blackout_active")),
+        "post_release_verdict": (news_context or {}).get("gold_verdict") if symbol == "XAUTUSDT"
+        else ((news_context or {}).get("crypto_bias") or {}).get(symbol),
     }
 

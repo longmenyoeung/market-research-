@@ -115,9 +115,12 @@ def test_combined_news_and_technicals_buy_and_sell_plans(settings):
         "last_price": 3900.0, "trend": "bullish", "momentum": "bullish",
         "rsi": 58.0, "macd": "bullish", "adx": 28.0, "atr": 20.0,
         "support": 3860.0, "resistance": 3950.0, "long_score": 75.0, "short_score": 10.0,
+        "ema_50": 3880.0, "vwap": 3890.0, "macd_hist": 1.5, "volume": 1500.0, "volume_ma": 1000.0,
+        "htf": {"timeframe": "4h", "ema_50": 3850.0, "ema_200": 3700.0},
     }
     gold_sig = combine_news_and_technicals("XAUTUSDT", gold_news, gold_tech)
     assert gold_sig["action"] == "BUY"
+    assert gold_sig["requirements_passed"] == "5/5"
     assert "BUY ACTIVE NOW" in gold_sig["buy_plan"]["when_to_buy"]
     assert len(gold_sig["buy_plan"]["targets"]) == 3
 
@@ -127,6 +130,8 @@ def test_combined_news_and_technicals_buy_and_sell_plans(settings):
         "last_price": 2200.0, "trend": "bearish", "momentum": "bearish",
         "rsi": 38.0, "macd": "bearish", "adx": 26.0, "atr": 25.0,
         "support": 2120.0, "resistance": 2260.0, "long_score": 10.0, "short_score": 75.0,
+        "ema_50": 2250.0, "vwap": 2230.0, "macd_hist": -2.0, "volume": 900.0, "volume_ma": 600.0,
+        "htf": {"timeframe": "4h", "ema_50": 2300.0, "ema_200": 2500.0},
     }
     eth_sig = combine_news_and_technicals("ETHUSDT", eth_news, eth_tech)
     assert eth_sig["action"] == "SELL"

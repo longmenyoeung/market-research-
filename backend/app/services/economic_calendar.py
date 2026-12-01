@@ -70,13 +70,14 @@ async def fetch_calendar_feed(timeout_seconds: float = 4.0,
 
 
 async def _load_events(platform: "PlatformService", *, include_medium: bool, force: bool = False,
-                       transport: httpx.AsyncBaseTransport | None = None) -> tuple[list[dict], bool, str | None, str | None]:
+                       transport: httpx.AsyncBaseTransport | None = None,
+                       allow_network: bool = True) -> tuple[list[dict], bool, str | None, str | None]:
     """Return (events, stale, warning, fetched_at). Uses a 15-minute memory cache and store fallback."""
     fetched = _memory["fetched_monotonic"]
     if not force and fetched is not None and time.monotonic() - fetched < CALENDAR_CACHE_SECONDS and _memory["events"] is not None:
         raw, fetched_at = _memory["events"]
         return parse_calendar_feed(raw, include_medium=include_medium), False, None, fetched_at
-    raw, warning = await fetch_calendar_feed(transport=transport)
+    raw, warning = await fetch_calendar_feed(transport=transport) if allow_network else (None, None)
     if raw is not None:
         fetched_at = datetime.now(UTC).isoformat()
         _memory["fetched_monotonic"] = time.monotonic()
@@ -134,10 +135,12 @@ async def _decorate(platform: "PlatformService", event: dict, now_ms: int, actua
 
 
 async def economic_calendar(platform: "PlatformService", *, include_medium: bool = False,
-                            now_ms: int | None = None, transport: httpx.AsyncBaseTransport | None = None) -> dict:
+                            now_ms: int | None = None, transport: httpx.AsyncBaseTransport | None = None,
+                            allow_network: bool = True) -> dict:
     """Upcoming and recent USD events with countdown, status and post-release verdicts."""
     now_ms = now_ms if now_ms is not None else int(datetime.now(UTC).timestamp() * 1000)
-    events, stale, warning, fetched_at = await _load_events(platform, include_medium=include_medium, transport=transport)
+    events, stale, warning, fetched_at = await _load_events(platform, include_medium=include_medium, transport=transport,
+                                                            allow_network=allow_network)
     actuals = await _actuals(platform)
     decorated: list[dict] = []
     # Released events older than 24h are dropped; only the most recent few released get candle lookups.
@@ -164,7 +167,7 @@ async def economic_calendar(platform: "PlatformService", *, include_medium: bool
     }
 
 
-async def submit_actual(platform: "PlatformService", event_id: str, actual: str) -> dict:
+async def submit_actual(platform: "PlatformService", event_id: str, actual: str, *, now_ms: int | None = None) -> dict:
     """Save a user-entered actual for a known event and return the event with its verdict."""
     events, _stale, _warning, _fetched = await _load_events(platform, include_medium=True)
     event = next((e for e in events if e["id"] == event_id), None)
@@ -173,7 +176,7 @@ async def submit_actual(platform: "PlatformService", event_id: str, actual: str)
     values = await _actuals(platform)
     values[event_id] = actual
     await platform.store.put(CALENDAR_TABLE, "actuals", {"values": dict(list(values.items())[-200:])})
-    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    now_ms = now_ms if now_ms is not None else int(datetime.now(UTC).timestamp() * 1000)
     return await _decorate(platform, event, now_ms, values, with_reaction=event["timestamp_ms"] <= now_ms)
 
 

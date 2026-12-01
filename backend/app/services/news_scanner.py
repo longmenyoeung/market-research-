@@ -19,6 +19,7 @@ from app.indicators.engine import finite
 from app.schemas.candles import CandleQuery
 from app.schemas.markets import FOCUSED_SYMBOLS
 from app.schemas.news import NewsScanRequest
+from app.services.economic_calendar import economic_calendar, news_filter_context
 
 if TYPE_CHECKING:
     from app.services.platform import PlatformService
@@ -63,6 +64,36 @@ async def fetch_public_rss_items(timeout_seconds: float = 4.0) -> tuple[list[dic
             parsed = parse_rss_xml(resp.text, source_name)
             items.extend(parsed)
     return items, warnings
+
+
+def _htf_for(timeframe: str) -> str:
+    """Higher timeframe for the trend rule: 4h for intraday entries, 1d for 4h/1d entries."""
+    return "1d" if timeframe in ("4h", "1d") else "4h"
+
+
+async def _higher_timeframe_trend(platform: "PlatformService", symbol: str, timeframe: str, config,
+                                  prefer_archive: bool) -> dict:
+    """EMA50 vs EMA200 on the higher timeframe from live candles or the local archive."""
+    htf = _htf_for(timeframe)
+    query = CandleQuery(symbol=symbol, timeframe=htf, limit=400)
+    candles = []
+    sources = ("archive",) if prefer_archive else ("live", "archive")
+    for source in sources:
+        try:
+            page = await (platform.market.analysis_candles(query) if source == "live" else platform.market.archive(query))
+        except MarketDataError:
+            continue
+        closed = [c for c in page.candles if c.is_closed]
+        if len(closed) >= 200:
+            candles = closed
+            break
+    if not candles:
+        return {"timeframe": htf, "ema_50": None, "ema_200": None, "trend": "unknown"}
+    df, _catalog, _shape = await platform._calculations(symbol, htf, candles, config)
+    last = df.iloc[-1]
+    fast, slow = finite(last.get("ema_50")), finite(last.get("ema_200"))
+    trend = "unknown" if fast is None or slow is None else "bullish" if fast > slow else "bearish" if fast < slow else "neutral"
+    return {"timeframe": htf, "ema_50": fast, "ema_200": slow, "trend": trend}
 
 
 async def _load_technical_summary(platform: "PlatformService", symbol: str, timeframe: str) -> dict:
@@ -114,6 +145,7 @@ async def _load_technical_summary(platform: "PlatformService", symbol: str, time
     last_price = float(last.close)
     atr_val = finite(last.get("atr"))
     vwap_val = finite(last.get("vwap"))
+    htf = await _higher_timeframe_trend(platform, symbol, used_tf, config, prefer_archive)
 
     now_ms = int(candles[-1].close_time)
     synthetic_metric = {
@@ -154,6 +186,13 @@ async def _load_technical_summary(platform: "PlatformService", symbol: str, time
         "adx": summary.get("adx"),
         "atr": atr_val,
         "vwap": vwap_val,
+        "ema_50": finite(last.get("ema_50")),
+        "ema_200": finite(last.get("ema_200")),
+        "macd_hist": finite(last.get("macd_hist")),
+        "volume": finite(last.get("volume")),
+        "volume_ma": finite(last.get("volume_ma")),
+        "relative_volume": finite(last.get("relative_volume")),
+        "htf": htf,
         "support": shape.get("support"),
         "resistance": shape.get("resistance"),
         "long_score": assessment.get("long_score", 0.0),
@@ -217,11 +256,15 @@ async def run_news_scan(platform: "PlatformService", request: NewsScanRequest) -
         analyzed_items.append(analyzed)
 
     target_symbols = [request.symbol] if request.symbol in FOCUSED_SYMBOLS else list(FOCUSED_SYMBOLS)
+    calendar = await economic_calendar(platform, allow_network=request.fetch_live_rss)
+    news_context = news_filter_context(calendar)
+    if calendar.get("warning"):
+        feed_warnings.append(calendar["warning"])
     signals: list[dict] = []
     for sym in target_symbols:
         tech = await _load_technical_summary(platform, sym, request.timeframe)
         news_agg = aggregate_asset_news(sym, analyzed_items)
-        combined = combine_news_and_technicals(sym, news_agg, tech)
+        combined = combine_news_and_technicals(sym, news_agg, tech, news_context)
         signals.append(combined)
 
     result = {
@@ -231,6 +274,9 @@ async def run_news_scan(platform: "PlatformService", request: NewsScanRequest) -
         "signals": signals,
         "news_items": analyzed_items[:40],
         "feed_warnings": feed_warnings,
+        "next_event": news_context["next_event"],
+        "news_blackout": news_context["blackout_active"],
+        "calendar_stale": calendar.get("stale", True),
         "manual_only": True,
         "notice": (
             "News sentiment and technical alignment are decision-support signals for manual review only. "
