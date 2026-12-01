@@ -18,7 +18,7 @@ class PlatformRepository(CandleRepository, Protocol):
 
 TABLES = {"scan_settings", "watchlists", "analysis_reports", "indicator_snapshots", "chart_annotations",
           "market_snapshots", "dashboard_notifications", "backtest_runs", "backtest_results", "market_symbols",
-          "news_scans"}
+          "news_scans", "economic_calendar"}
 
 
 class PlatformStore(SQLiteCandleRepository):

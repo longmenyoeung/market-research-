@@ -25,3 +25,17 @@ class NewsScanRequest(StrictModel):
                 cleaned.append(text[:500])
         return cleaned
 
+
+class EventActualRequest(StrictModel):
+    actual: str = Field(min_length=1, max_length=32)
+
+    @field_validator("actual")
+    @classmethod
+    def parseable_actual(cls, value: str) -> str:
+        from app.analysis.economic_calendar import parse_release_value
+
+        text = value.strip()
+        if parse_release_value(text) is None:
+            raise ValueError("Enter a number such as 0.3%, 250K or 4.25%.")
+        return text
+

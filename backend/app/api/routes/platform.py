@@ -1,5 +1,5 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, Query, Request, HTTPException
+from fastapi import APIRouter, Depends, Path, Query, Request, HTTPException
 from pydantic import ValidationError
 from app.adapters.base import MarketDataError
 from app.analysis.risk import TradePlan, plan_trade
@@ -8,7 +8,8 @@ from app.backtesting.engine import BacktestRequest
 from app.schemas.platform import AnalysisRequest, Preferences, ScanRequest, ScanFilter, Watchlist
 from app.schemas.candles import Timeframe
 from app.schemas.indicator_study import IndicatorStudyRequest
-from app.schemas.news import NewsScanRequest
+from app.schemas.news import EventActualRequest, NewsScanRequest
+from app.services.economic_calendar import economic_calendar, submit_actual
 from app.services.indicator_study import create_study
 from app.services.news_scanner import get_latest_news_scan, run_news_scan
 from app.services.platform import PlatformService
@@ -64,6 +65,19 @@ async def latest_news_scan(platform: Annotated[PlatformService,Depends(service)]
 async def scan_news(body: NewsScanRequest, platform: Annotated[PlatformService,Depends(service)],
                     _: Annotated[None,Depends(require_mutation_access)]) -> dict:
     return await run_news_scan(platform, body)
+
+@router.get("/news/calendar")
+async def news_calendar(platform: Annotated[PlatformService,Depends(service)],
+                        include_medium: bool = False) -> dict:
+    """High-impact USD events with countdown, BLACKOUT status and post-release gold verdicts."""
+    return await economic_calendar(platform, include_medium=include_medium)
+
+@router.post("/news/calendar/{event_id}/actual")
+async def news_calendar_actual(event_id: Annotated[str, Path(pattern=r"^[0-9a-f]{16}$")], body: EventActualRequest,
+                               platform: Annotated[PlatformService,Depends(service)],
+                               _: Annotated[None,Depends(require_mutation_access)]) -> dict:
+    """Store a user-entered released value locally; analysis only, nothing is sent anywhere."""
+    return await submit_actual(platform, event_id, body.actual)
 
 @router.get("/history/reports")
 async def history(platform: Annotated[PlatformService,Depends(service)], symbol: str | None=None,
