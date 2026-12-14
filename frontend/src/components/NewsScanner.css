@@ -32,6 +32,19 @@
   color: var(--mint);
 }
 
+.focused-coin-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.focused-coins-bar .coin-search {
+  min-width: 260px;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
 .coin-pill small {
   color: #8fa6b5;
   font-weight: 400;

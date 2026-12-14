@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, BarChart3, Calculator, Newspaper, RefreshCw, Sparkles } from 'lucide-react';
 import { api, post, localTime, number, price, queryString } from '../api.js';
 import { Badge, Busy, Empty, ErrorBox, Field } from './Common.jsx';
+import CoinSearch from './CoinSearch.jsx';
 import EconomicCalendarPanel, { BinanceStrength, EntryChecklist } from './EconomicCalendarPanel.jsx';
 import './NewsScanner.css';
 
@@ -50,11 +51,12 @@ const SAMPLE_BEARISH_NEWS = [
   'Ethereum falls sharply amid selling pressure and exchange outflow concerns',
 ].join('\n');
 
-export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymbol, onOpenIndicator, onOpenPlan }) {
+export default function NewsScanner({ markets = [], timeframe, onTimeframeChange, onSelectSymbol, onOpenIndicator, onOpenPlan }) {
   const [scanData, setScanData] = useState(null);
   const [customText, setCustomText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [focusedSymbol, setFocusedSymbol] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -74,7 +76,7 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
     };
   }, [timeframe]);
 
-  async function runScan({ fetchLiveRss = true, headlinesText = customText } = {}) {
+  async function runScan({ fetchLiveRss = true, headlinesText = customText, symbol = focusedSymbol } = {}) {
     setBusy(true);
     setError('');
     const custom_headlines = headlinesText
@@ -86,6 +88,7 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
         timeframe,
         fetch_live_rss: fetchLiveRss,
         custom_headlines,
+        ...(symbol ? { symbol } : {}),
       });
       setScanData(data);
     } catch (err) {
@@ -93,6 +96,16 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
     } finally {
       setBusy(false);
     }
+  }
+
+  function focusCoin(symbol) {
+    setFocusedSymbol(symbol);
+    runScan({ fetchLiveRss: true, headlinesText: customText, symbol });
+  }
+
+  function clearFocusedCoin() {
+    setFocusedSymbol('');
+    runScan({ fetchLiveRss: true, headlinesText: customText, symbol: null });
   }
 
   const signals = scanData?.signals || [];
@@ -105,6 +118,7 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
       }))
     : FALLBACK_COINS;
   const scanSymbols = scanData?.scan_symbols || coins.map(coin => coin.symbol);
+  const searchUniverse = markets.length ? markets : coins;
 
   return (
     <div className="news-workspace">
@@ -122,11 +136,24 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
         </p>
 
         <div className="focused-coins-bar" role="group" aria-label="Scan universe contracts">
+          <CoinSearch
+            markets={searchUniverse}
+            onSelect={focusCoin}
+            label="Search coin to scan"
+            placeholder="Search any USDT-M coin…"
+            formatLabel={formatCoinLabel}
+          />
+          {focusedSymbol && (
+            <div className="focused-coin-note">
+              <Badge tone="positive">Focused scan: {formatCoinLabel(focusedSymbol)}</Badge>
+              <button type="button" onClick={clearFocusedCoin}>Scan full universe</button>
+            </div>
+          )}
           {coins.map(coin => (
             <button
               key={coin.symbol}
               type="button"
-              className="coin-pill"
+              className={`coin-pill${focusedSymbol === coin.symbol ? ' active' : ''}`}
               onClick={() => onSelectSymbol(coin.symbol)}
             >
               <span>{coin.short}</span>

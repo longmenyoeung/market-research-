@@ -489,6 +489,31 @@ test('a drawn current entry disappears when the live feed becomes stale',async({
  expect(errors).toEqual([]);
 });
 
+test('coin search finds discovered contracts in the header, scanner and news scanner',async({page})=>{
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ await setup(page);await page.goto('/');
+ await page.getByLabel('Search all coins').fill('TEST');
+ await page.getByRole('option',{name:/TEST \(TESTUSDT\)/}).click();
+ await expect(page.getByRole('button',{name:'Chart workspace',exact:true})).toHaveClass(/active/);
+ await expect(page.getByLabel('Analysis contract')).toHaveValue('TESTUSDT');
+ await page.getByRole('button',{name:'Market scanner',exact:true}).click();
+ await page.getByLabel('Search coins').fill('TEST');
+ await expect(page.getByRole('button',{name:'TESTUSDT PERPETUAL'})).toBeVisible();
+ await page.getByLabel('Search coins').fill('NOPE');
+ await expect(page.getByText('No loaded contract matches "NOPE". Clear the search to show all 1 contracts.')).toBeVisible();
+ await page.getByRole('button',{name:'News bot scan',exact:true}).click();
+ const sent=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/news/scan'&&request.method()==='POST');
+ await page.getByLabel('Search coin to scan').fill('TEST');
+ await page.getByRole('option',{name:/TEST \(TESTUSDT\)/}).click();
+ expect((await sent).postDataJSON().symbol).toBe('TESTUSDT');
+ await expect(page.getByText('Focused scan: TEST (TESTUSDT)')).toBeVisible();
+ const full=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/news/scan'&&request.method()==='POST');
+ await page.getByRole('button',{name:'Scan full universe'}).click();
+ expect((await full).postDataJSON().symbol).toBeUndefined();
+ await expect(page.getByText('Focused scan: TEST (TESTUSDT)')).toHaveCount(0);
+ expect(errors).toEqual([]);
+});
+
 test('news bot scanner analyzes scan-universe news and tells when to BUY and SELL',async({page})=>{
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await setup(page);await page.goto('/');
