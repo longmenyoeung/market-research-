@@ -1,6 +1,7 @@
 """Read-only public market-data fallback (Gate.io USDT Futures, OKX Swap & Binance Vision) when Binance USDM is geo-blocked or rate-limited on cloud hosts."""
 
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 import logging
 import httpx
 
@@ -32,8 +33,21 @@ BINANCE_VISION_SYMBOLS = {
 }
 
 
+GATE_CONTRACTS_URL = "https://api.gateio.ws/api/v4/futures/usdt/contracts"
+
+
 def _base_asset(symbol: str) -> str:
     return symbol[:-4] if symbol.endswith("USDT") else symbol
+
+
+def gate_symbol(contract: str) -> str | None:
+    """Convert a Gate USDT perpetual contract name such as EDEN_USDT to EDENUSDT."""
+    if not isinstance(contract, str) or not contract.endswith("_USDT"):
+        return None
+    base = contract[:-5]
+    if not base or not base.isalnum() or "_" in base:
+        return None
+    return f"{base.upper()}USDT"
 
 
 def gate_contract(symbol: str) -> str:
@@ -121,20 +135,93 @@ FALLBACK_CONTRACTS = [
 ]
 
 
-def fallback_discovery(allowed_symbols: list[str]) -> DiscoveryResponse:
-    contracts = FALLBACK_CONTRACTS
+def _positive_decimal(value: object) -> Decimal | None:
+    try:
+        parsed = Decimal(str(value))
+        return parsed if parsed.is_finite() and parsed > 0 else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _gate_constraints(item: dict, symbol: str) -> dict[str, str]:
+    constraints = dict(FALLBACK_CONSTRAINTS.get(symbol, DEFAULT_FALLBACK_CONSTRAINTS))
+    tick = _positive_decimal(item.get("order_price_round") or item.get("mark_price_round"))
+    if tick is not None:
+        constraints["tick_size"] = str(tick)
+    quanto = _positive_decimal(item.get("quanto_multiplier"))
+    minimum = _positive_decimal(item.get("order_size_min"))
+    if quanto is not None and minimum is not None:
+        minimum_quantity = quanto * minimum
+        constraints["minimum_quantity"] = str(minimum_quantity)
+        constraints["quantity_step"] = str(minimum_quantity)
+    return constraints
+
+
+def parse_gate_contracts(payload: object) -> list[Contract]:
+    if not isinstance(payload, list):
+        raise ValueError("Gate.io contract list must be an array.")
+    seen: set[str] = set()
+    contracts: list[Contract] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        if item.get("status") != "trading" or item.get("in_delisting"):
+            continue
+        symbol = gate_symbol(item.get("name"))
+        if symbol is None or symbol in seen:
+            continue
+        seen.add(symbol)
+        contracts.append(Contract(
+            symbol=symbol,
+            base_asset=_base_asset(symbol),
+            constraints=_gate_constraints(item, symbol),
+        ))
+    return sorted(contracts, key=lambda contract: contract.symbol)
+
+
+async def fetch_gate_contracts(*, transport: httpx.AsyncBaseTransport | None = None) -> list[Contract]:
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0), follow_redirects=True,
+                                     transport=transport) as client:
+            response = await client.get(GATE_CONTRACTS_URL)
+            if response.status_code != 200:
+                logger.warning("Gate.io fallback contract discovery returned HTTP %s", response.status_code)
+                return []
+            return parse_gate_contracts(response.json())
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Gate.io fallback contract discovery failed: %s", exc)
+        return []
+
+
+def fallback_discovery(allowed_symbols: list[str], contracts: list[Contract] | None = None) -> DiscoveryResponse:
+    candidates = list(contracts) if contracts is not None else list(FALLBACK_CONTRACTS)
     if allowed_symbols:
         allowed = set(allowed_symbols)
-        contracts = [c for c in contracts if c.symbol in allowed]
+        candidates = [c for c in candidates if c.symbol in allowed]
+    candidates.sort(key=lambda c: c.symbol)
     return DiscoveryResponse(
         fetched_at=datetime.now(UTC),
-        count=len(contracts),
-        contracts=list(contracts),
+        count=len(candidates),
+        contracts=candidates,
     )
 
 
+async def fetch_fallback_discovery(allowed_symbols: list[str], *,
+                                   transport: httpx.AsyncBaseTransport | None = None) -> DiscoveryResponse:
+    """Use Gate's live USDT perpetual list when Binance discovery is unavailable.
+
+    The static FALLBACK_SYMBOLS are merged in for known contracts and keep the
+    search universe usable if even the fallback provider is unreachable.
+    """
+    live = await fetch_gate_contracts(transport=transport)
+    by_symbol = {contract.symbol: contract for contract in live}
+    for contract in FALLBACK_CONTRACTS:
+        by_symbol.setdefault(contract.symbol, contract)
+    return fallback_discovery(allowed_symbols, list(by_symbol.values()))
+
+
 async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
-    target = set(allowed_symbols) if allowed_symbols else {c.symbol for c in FALLBACK_CONTRACTS}
+    target: set[str] | None = set(allowed_symbols) if allowed_symbols else None
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     rows: dict[str, dict] = {}
     limitations: list[str] = []
@@ -143,11 +230,16 @@ async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
         # 1. Try Gate.io USDT Perpetual Futures tickers
         try:
             resp = await client.get("https://api.gateio.ws/api/v4/futures/usdt/tickers")
-            if resp.status_code == 200 and isinstance(resp.json(), list):
-                by_contract = {item.get("contract"): item for item in resp.json() if isinstance(item, dict)}
-                for sym in target:
-                    item = by_contract.get(gate_contract(sym))
-                    if not item:
+            payload = resp.json() if resp.status_code == 200 else None
+            if isinstance(payload, list):
+                by_contract = {item.get("contract"): item for item in payload if isinstance(item, dict)}
+                candidates = (
+                    [(sym, by_contract.get(gate_contract(sym))) for sym in target]
+                    if target is not None else
+                    [(gate_symbol(contract), item) for contract, item in by_contract.items()]
+                )
+                for sym, item in candidates:
+                    if not sym or not isinstance(item, dict):
                         continue
                     last_p = float(item.get("last") or 0)
                     if last_p <= 0:
@@ -173,7 +265,8 @@ async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
             logger.warning("Gate.io fallback metrics failed: %s", exc)
 
         # 2. Try OKX Perpetual Swap tickers for any missing symbol
-        missing = [sym for sym in target if sym not in rows]
+        fallback_target = target if target is not None else {c.symbol for c in FALLBACK_CONTRACTS}
+        missing = [sym for sym in fallback_target if sym not in rows]
         if missing:
             try:
                 resp = await client.get("https://www.okx.com/api/v5/market/tickers", params={"instType": "SWAP"})
@@ -212,7 +305,7 @@ async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
                 logger.warning("OKX fallback metrics failed: %s", exc)
 
         # 3. Try Binance Vision Public Data CDN (AWS CloudFront, global access) for any remaining symbol
-        missing = [sym for sym in target if sym not in rows]
+        missing = [sym for sym in fallback_target if sym not in rows]
         if missing:
             for sym in missing:
                 try:

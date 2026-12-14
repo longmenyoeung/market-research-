@@ -13,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.adapters.base import MarketDataError
 from app.adapters.public_fallback import (
-    fallback_discovery,
     fetch_fallback_candles,
+    fetch_fallback_discovery,
     fetch_fallback_metrics,
 )
 from app.core.config import Settings
@@ -138,13 +138,13 @@ class BinanceUSDMAdapter:
 
     async def discover_contracts(self) -> DiscoveryResponse:
         if self._prefer_fallback():
-            return fallback_discovery(self._settings.allowed_symbols)
+            return await fetch_fallback_discovery(self._settings.allowed_symbols)
         try:
             payload = await self._read(EXCHANGE_INFO_URL)
         except MarketDataError:
             if self._use_public_fallback:
                 self._mark_fallback()
-                return fallback_discovery(self._settings.allowed_symbols)
+                return await fetch_fallback_discovery(self._settings.allowed_symbols)
             raise
         contracts = parse_contracts(payload)
         if self._settings.allowed_symbols:

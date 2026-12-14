@@ -12,5 +12,7 @@ describe('CoinSearch matching and labels', () => {
     expect(matchesCoin('BTCUSDT', 'bitcoin', () => 'Bitcoin (BTCUSDT)')).toBe(true);
     expect(matchesCoin('ETHUSDT', 'sol')).toBe(false);
     expect(matchesCoin('ETHUSDT', '   ')).toBe(true);
+    expect(matchesCoin('EDENUSDT', 'eden')).toBe(true);
+    expect(defaultCoinLabel('EDENUSDT')).toBe('EDEN (EDENUSDT)');
   });
 });

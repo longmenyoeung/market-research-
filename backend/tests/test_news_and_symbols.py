@@ -1,3 +1,5 @@
+import httpx
+
 from app.adapters.binance_usdm import parse_contracts
 from app.analysis.news import (
     aggregate_asset_news,
@@ -51,6 +53,45 @@ def test_fallback_universe_supports_any_discovered_contract():
     assert gate_contract("XAUTUSDT") == "XAUT_USDT"
     assert okx_inst_id("DOGEUSDT") == "DOGE-USDT-SWAP"
     assert vision_symbol("PEPEUSDT") == "PEPEUSDT"
+
+
+async def test_fallback_discovery_uses_live_gate_contract_universe():
+    from app.adapters.public_fallback import fetch_fallback_discovery
+
+    payload = [
+        {"name": "EDEN_USDT", "status": "trading", "in_delisting": False,
+         "order_price_round": "0.0001", "quanto_multiplier": "10", "order_size_min": 1},
+        {"name": "BTC_USDT", "status": "trading", "in_delisting": False},
+        {"name": "OLD_USDT", "status": "delisted", "in_delisting": False},
+        {"name": "GONE_USDT", "status": "trading", "in_delisting": True},
+    ]
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+
+    discovery = await fetch_fallback_discovery([], transport=transport)
+    symbols = {contract.symbol for contract in discovery.contracts}
+    assert {"EDENUSDT", "BTCUSDT", "XAUTUSDT"}.issubset(symbols)
+    assert "OLDUSDT" not in symbols
+    assert "GONEUSDT" not in symbols
+    assert discovery.count == len(discovery.contracts)
+
+    eden = next(contract for contract in discovery.contracts if contract.symbol == "EDENUSDT")
+    assert eden.base_asset == "EDEN"
+    assert eden.constraints["tick_size"] == "0.0001"
+    assert eden.constraints["minimum_quantity"] == "10"
+
+    filtered = await fetch_fallback_discovery(["EDENUSDT"], transport=transport)
+    assert [contract.symbol for contract in filtered.contracts] == ["EDENUSDT"]
+
+
+async def test_fallback_discovery_keeps_static_universe_when_gate_is_unreachable():
+    from app.adapters.public_fallback import fetch_fallback_discovery
+
+    def unavailable(request):
+        raise httpx.ConnectError("Synthetic Gate outage", request=request)
+
+    discovery = await fetch_fallback_discovery([], transport=httpx.MockTransport(unavailable))
+    assert discovery.count == len(FALLBACK_SYMBOLS)
+    assert "EDENUSDT" not in {contract.symbol for contract in discovery.contracts}
 
 
 def test_purge_unallowed_symbols_removes_other_coins(tmp_path):
