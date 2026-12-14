@@ -1,4 +1,9 @@
-"""Purge all contracts except XAUTUSDT (Gold), BTCUSDT (Bitcoin), and ETHUSDT (ETH) from the local database."""
+"""Prune locally stored contracts that are not in an explicitly configured MCA_ALLOWED_SYMBOLS list.
+
+The default configuration is a dynamic universe (MCA_ALLOWED_SYMBOLS empty): every
+active Binance USD-M USDT perpetual is allowed, so this script purges nothing and
+exits. Set MCA_ALLOWED_SYMBOLS explicitly before running it.
+"""
 
 import json
 from pathlib import Path
@@ -10,18 +15,16 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.core.config import Settings
-from app.schemas.markets import FOCUSED_SYMBOLS
 
 
 def main() -> None:
-    populate_script = BACKEND_ROOT / "scripts" / "populate_all_timeframes.py"
-    if populate_script.exists():
-        populate_script.unlink()
-
     settings = Settings()
+    allowed = list(dict.fromkeys(settings.allowed_symbols))
+    if not allowed:
+        print("MCA_ALLOWED_SYMBOLS is empty; the dynamic universe keeps every discovered contract. Nothing purged.")
+        return
     if not settings.database_path.exists():
         return
-    allowed = list(FOCUSED_SYMBOLS)
     allowed_set = set(allowed)
     placeholders = ",".join("?" for _ in allowed)
 
@@ -29,7 +32,6 @@ def main() -> None:
     try:
         with conn:
             conn.execute(f"DELETE FROM candle_history WHERE symbol NOT IN ({placeholders})", tuple(allowed))
-            conn.execute("DELETE FROM candle_history WHERE timeframe IN ('5m', '15m', '30m', '1d')")
             for table in (
                 "market_snapshots",
                 "analysis_reports",
@@ -47,11 +49,6 @@ def main() -> None:
                         f"DELETE FROM {table} WHERE symbol IS NOT NULL AND symbol NOT IN ({placeholders})",
                         tuple(allowed),
                     )
-            exists_news = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_scans'"
-            ).fetchone()
-            if exists_news:
-                conn.execute("DELETE FROM news_scans")
 
             for row_id, payload_str in conn.execute("SELECT id, payload FROM market_symbols").fetchall():
                 data = json.loads(payload_str)

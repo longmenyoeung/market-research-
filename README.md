@@ -69,14 +69,18 @@ The development dashboard opens at http://127.0.0.1:5173 and proxies API/WebSock
 
 ## Use the platform
 
-**Focused 3-Asset Universe & News Bot Scan:** the platform focuses exclusively on
-three contracts—**មាស / Gold (`XAUTUSDT`)**, **Bitcoin (`BTCUSDT`)**, and
-**Ethereum (`ETHUSDT`)**—and removes all other coins from discovery and local
-storage. Open **News bot scan** in the sidebar to scan public crypto/gold RSS
-feeds (or paste custom headlines in English or Khmer) and combine news sentiment
-with technical indicators (EMA trend, RSI, MACD, ADX, support/resistance, and
-ATR) to see when to **BUY** and when to **SELL**, complete with Entry, Stop Loss,
-and 1R/2R/3R Take-Profit reference levels.
+**Dynamic USDT-M perpetual universe & News Bot Scan:** the platform discovers
+every active USDT-margined perpetual contract from Binance USD-M `exchangeInfo`
+(`contractType == PERPETUAL`, `status == TRADING`, quote asset `USDT`), caches the
+result, and falls back to a bundled static symbol list only when live discovery is
+unreachable. Set `MCA_ALLOWED_SYMBOLS` only if you deliberately want to restrict
+the universe to an explicit list (empty by default). Open **News bot scan** in the
+sidebar to scan public crypto/gold RSS feeds (or paste custom headlines in English
+or Khmer) and combine news sentiment with technical indicators (EMA trend, RSI,
+MACD, ADX, support/resistance, and ATR) to see when to **BUY** and when to
+**SELL**, complete with Entry, Stop Loss, and 1R/2R/3R Take-Profit reference
+levels. A scan covers the requested `symbol` (API) or the top 12 discovered
+contracts by 24h volume by default (`MCA_NEWS_SCAN_SYMBOL_LIMIT`, 1-50).
 
 **News countdown and 5-requirement entry gate:** the News bot scan page shows a
 live countdown to the next high-impact USD event from the public ForexFactory weekly

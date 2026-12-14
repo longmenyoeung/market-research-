@@ -101,7 +101,7 @@ class BinanceUSDMAdapter:
 
     def __init__(self, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._settings = settings
-        self._use_public_fallback = transport is None and bool(settings.allowed_symbols)
+        self._use_public_fallback = transport is None and settings.public_fallback_enabled
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.request_timeout_seconds),
             limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
@@ -123,6 +123,11 @@ class BinanceUSDMAdapter:
         if not self._use_public_fallback:
             return False
         return self._access_blocked or time.monotonic() < max(self._blocked_until, self._fallback_until)
+
+    @property
+    def fallback_active(self) -> bool:
+        """True while this adapter is serving the read-only public fallback providers."""
+        return self._prefer_fallback()
 
     def _mark_fallback(self, duration: float = 300.0) -> None:
         if self._use_public_fallback:

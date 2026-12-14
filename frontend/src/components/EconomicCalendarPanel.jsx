@@ -45,6 +45,32 @@ export function EntryChecklist({ checklist, direction }) {
   );
 }
 
+export function strengthTone(label) {
+  return label === 'STRONG' ? 'positive' : label === 'OPPOSING' ? 'negative' : '';
+}
+
+export function BinanceStrength({ strength }) {
+  if (!strength) return null;
+  const score = strength.side === 'SELL' ? strength.sell_score : strength.buy_score;
+  return (
+    <div className="binance-strength" data-testid="binance-strength">
+      <small>
+        Binance strength for {strength.side || 'entry'}:{' '}
+        <strong className={`strength-score ${strengthTone(strength.label)}`}>{score ?? '—'}</strong>/100{' '}
+        <Badge tone={strengthTone(strength.label)}>{strength.label}</Badge>
+      </small>
+      <ul>
+        {(strength.inputs || []).map(input => (
+          <li key={input.name} className={input.available ? '' : 'unavailable'}>
+            <strong>{input.name.replace('_', ' ')}</strong>
+            <span>{input.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function EconomicCalendarPanel({ onChanged }) {
   const [calendar, setCalendar] = useState(null);
   const [error, setError] = useState('');
@@ -76,7 +102,7 @@ export default function EconomicCalendarPanel({ onChanged }) {
   const liveSeconds = focus ? secondsUntil(focus.timestamp_ms, now) : NaN;
   // The actual-value input targets the focused event once released, otherwise the latest released event.
   const target = focus && liveSeconds <= 0 ? focus : released;
-  const targetVerdict = submitted?.id === target?.id ? submitted.gold_verdict : target?.gold_verdict;
+  const targetVerdict = submitted && submitted.id === target?.id ? submitted.gold_verdict : target?.gold_verdict;
 
   useEffect(() => {
     // Reload once the countdown crosses release so the backend computes the reaction verdict.

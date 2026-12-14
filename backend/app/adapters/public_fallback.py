@@ -7,10 +7,12 @@ import httpx
 from app.adapters.base import MarketDataError
 from app.market_data.validation import assess_quality
 from app.schemas.candles import Candle, CandleQuery, CandleResponse, INTERVAL_MS
-from app.schemas.markets import Contract, DiscoveryResponse
+from app.schemas.markets import FALLBACK_SYMBOLS, Contract, DiscoveryResponse
 
 logger = logging.getLogger(__name__)
 
+# Provider-specific overrides for symbols whose fallback mapping is not just the
+# base asset. Every other USDT-M symbol is mapped mechanically from its base.
 GATE_CONTRACTS = {
     "XAUTUSDT": "XAUT_USDT",
     "BTCUSDT": "BTC_USDT",
@@ -28,6 +30,22 @@ BINANCE_VISION_SYMBOLS = {
     "BTCUSDT": "BTCUSDT",
     "ETHUSDT": "ETHUSDT",
 }
+
+
+def _base_asset(symbol: str) -> str:
+    return symbol[:-4] if symbol.endswith("USDT") else symbol
+
+
+def gate_contract(symbol: str) -> str:
+    return GATE_CONTRACTS.get(symbol, f"{_base_asset(symbol)}_USDT")
+
+
+def okx_inst_id(symbol: str) -> str:
+    return OKX_INST_IDS.get(symbol, f"{_base_asset(symbol)}-USDT-SWAP")
+
+
+def vision_symbol(symbol: str) -> str:
+    return BINANCE_VISION_SYMBOLS.get(symbol, symbol)
 
 GATE_INTERVALS = {
     "1m": "1m",
@@ -65,52 +83,58 @@ def continuous_tail(candles: list[Candle], duration: int) -> list[Candle]:
     return ordered[start_idx:]
 
 
+FALLBACK_CONSTRAINTS: dict[str, dict[str, str]] = {
+    "BTCUSDT": {
+        "tick_size": "0.10",
+        "minimum_quantity": "0.001",
+        "quantity_step": "0.001",
+        "minimum_notional": "5",
+    },
+    "ETHUSDT": {
+        "tick_size": "0.01",
+        "minimum_quantity": "0.001",
+        "quantity_step": "0.001",
+        "minimum_notional": "5",
+    },
+    "XAUTUSDT": {
+        "tick_size": "0.10",
+        "minimum_quantity": "0.001",
+        "quantity_step": "0.001",
+        "minimum_notional": "5",
+    },
+}
+
+DEFAULT_FALLBACK_CONSTRAINTS: dict[str, str] = {
+    "tick_size": "0.0001",
+    "minimum_quantity": "1",
+    "quantity_step": "1",
+    "minimum_notional": "5",
+}
+
 FALLBACK_CONTRACTS = [
     Contract(
-        symbol="BTCUSDT",
-        base_asset="BTC",
-        constraints={
-            "tick_size": "0.10",
-            "minimum_quantity": "0.001",
-            "quantity_step": "0.001",
-            "minimum_notional": "5",
-        },
-    ),
-    Contract(
-        symbol="ETHUSDT",
-        base_asset="ETH",
-        constraints={
-            "tick_size": "0.01",
-            "minimum_quantity": "0.001",
-            "quantity_step": "0.001",
-            "minimum_notional": "5",
-        },
-    ),
-    Contract(
-        symbol="XAUTUSDT",
-        base_asset="XAUT",
-        constraints={
-            "tick_size": "0.10",
-            "minimum_quantity": "0.001",
-            "quantity_step": "0.001",
-            "minimum_notional": "5",
-        },
-    ),
+        symbol=symbol,
+        base_asset=_base_asset(symbol),
+        constraints=dict(FALLBACK_CONSTRAINTS.get(symbol, DEFAULT_FALLBACK_CONSTRAINTS)),
+    )
+    for symbol in sorted(FALLBACK_SYMBOLS)
 ]
 
 
 def fallback_discovery(allowed_symbols: list[str]) -> DiscoveryResponse:
-    allowed = set(allowed_symbols) if allowed_symbols else set(GATE_CONTRACTS)
-    contracts = [c for c in FALLBACK_CONTRACTS if c.symbol in allowed]
+    contracts = FALLBACK_CONTRACTS
+    if allowed_symbols:
+        allowed = set(allowed_symbols)
+        contracts = [c for c in contracts if c.symbol in allowed]
     return DiscoveryResponse(
         fetched_at=datetime.now(UTC),
         count=len(contracts),
-        contracts=contracts,
+        contracts=list(contracts),
     )
 
 
 async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
-    target = set(allowed_symbols) if allowed_symbols else set(GATE_CONTRACTS)
+    target = set(allowed_symbols) if allowed_symbols else {c.symbol for c in FALLBACK_CONTRACTS}
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     rows: dict[str, dict] = {}
     limitations: list[str] = []
@@ -122,8 +146,7 @@ async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
             if resp.status_code == 200 and isinstance(resp.json(), list):
                 by_contract = {item.get("contract"): item for item in resp.json() if isinstance(item, dict)}
                 for sym in target:
-                    gate_sym = GATE_CONTRACTS.get(sym)
-                    item = by_contract.get(gate_sym)
+                    item = by_contract.get(gate_contract(sym))
                     if not item:
                         continue
                     last_p = float(item.get("last") or 0)
@@ -158,8 +181,7 @@ async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
                 data = payload.get("data") if isinstance(payload, dict) else []
                 by_inst = {item.get("instId"): item for item in (data or []) if isinstance(item, dict)}
                 for sym in missing:
-                    inst_id = OKX_INST_IDS.get(sym)
-                    item = by_inst.get(inst_id)
+                    item = by_inst.get(okx_inst_id(sym))
                     if not item:
                         continue
                     last_p = float(item.get("last") or 0)
@@ -193,11 +215,10 @@ async def fetch_fallback_metrics(allowed_symbols: list[str]) -> dict:
         missing = [sym for sym in target if sym not in rows]
         if missing:
             for sym in missing:
-                vision_sym = BINANCE_VISION_SYMBOLS.get(sym, sym)
                 try:
                     resp = await client.get(
                         "https://data-api.binance.vision/api/v3/ticker/24hr",
-                        params={"symbol": vision_sym},
+                        params={"symbol": vision_symbol(sym)},
                     )
                     if resp.status_code != 200 or not isinstance(resp.json(), dict):
                         continue
@@ -245,12 +266,12 @@ async def fetch_fallback_candles(query: CandleQuery) -> CandleResponse:
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(12.0), follow_redirects=True) as client:
         # 1. Try Gate.io USDT Perpetual Candlesticks (supports up to 1000 bars in one request)
-        gate_contract = GATE_CONTRACTS.get(symbol)
+        gate_pair = gate_contract(symbol)
         gate_interval = GATE_INTERVALS.get(timeframe)
-        if gate_contract and gate_interval:
+        if gate_pair and gate_interval:
             try:
                 params: dict[str, str] = {
-                    "contract": gate_contract,
+                    "contract": gate_pair,
                     "interval": gate_interval,
                     "limit": str(min(query.limit, 1000)),
                 }
@@ -289,7 +310,7 @@ async def fetch_fallback_candles(query: CandleQuery) -> CandleResponse:
                 logger.warning("Gate.io fallback candles failed for %s %s: %s", symbol, timeframe, exc)
 
         # 2. Try OKX Perpetual Swap Candles if Gate.io returned empty or fewer than min_needed continuous bars
-        okx_inst = OKX_INST_IDS.get(symbol)
+        okx_inst = okx_inst_id(symbol)
         okx_bar = OKX_INTERVALS.get(timeframe)
         if len(candles) < min_needed and okx_inst and okx_bar:
             try:
@@ -346,11 +367,11 @@ async def fetch_fallback_candles(query: CandleQuery) -> CandleResponse:
                 logger.warning("OKX fallback candles failed for %s %s: %s", symbol, timeframe, exc)
 
         # 3. Try Binance Vision Public Data CDN (AWS CloudFront, global access, up to 1000 bars per call)
-        vision_symbol = BINANCE_VISION_SYMBOLS.get(symbol, symbol)
-        if len(candles) < min_needed and vision_symbol:
+        vision_pair = vision_symbol(symbol)
+        if len(candles) < min_needed and vision_pair:
             try:
                 params_vision: dict[str, str] = {
-                    "symbol": vision_symbol,
+                    "symbol": vision_pair,
                     "interval": timeframe,
                     "limit": str(min(query.limit, 1000)),
                 }

@@ -2,20 +2,40 @@ import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, BarChart3, Calculator, Newspaper, RefreshCw, Sparkles } from 'lucide-react';
 import { api, post, localTime, number, price, queryString } from '../api.js';
 import { Badge, Busy, Empty, ErrorBox, Field } from './Common.jsx';
-import EconomicCalendarPanel, { EntryChecklist } from './EconomicCalendarPanel.jsx';
+import EconomicCalendarPanel, { BinanceStrength, EntryChecklist } from './EconomicCalendarPanel.jsx';
 import './NewsScanner.css';
 
-export const FOCUSED_COINS = [
-  { symbol: 'XAUTUSDT', label: 'មាស / Gold (XAUTUSDT)', short: 'មាស · Gold' },
-  { symbol: 'BTCUSDT', label: 'Bitcoin (BTCUSDT)', short: 'Bitcoin · BTC' },
-  { symbol: 'ETHUSDT', label: 'Ethereum (ETHUSDT)', short: 'Ethereum · ETH' },
+// Static offline fallback shown only before the first scan result arrives (or if
+// scanning is unavailable). The live scan universe is discovered dynamically from
+// Binance USD-M exchangeInfo and can contain any active USDT-margined perpetual.
+const KNOWN_COINS = {
+  XAUTUSDT: { label: 'មាស / Gold (XAUTUSDT)', short: 'មាស · Gold' },
+  BTCUSDT: { label: 'Bitcoin (BTCUSDT)', short: 'Bitcoin · BTC' },
+  ETHUSDT: { label: 'Ethereum (ETHUSDT)', short: 'Ethereum · ETH' },
+};
+
+const FALLBACK_SYMBOL_NAMES = [
+  'BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
+  'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOTUSDT', 'LTCUSDT',
+  'TRXUSDT', 'TONUSDT', 'SHIBUSDT', 'SUIUSDT', 'APTUSDT', 'ARBUSDT',
+  'OPUSDT', 'NEARUSDT', 'AAVEUSDT',
 ];
+
+export const FALLBACK_COINS = FALLBACK_SYMBOL_NAMES.map(symbol => {
+  const known = KNOWN_COINS[symbol];
+  const base = symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
+  return known
+    ? { symbol, ...known }
+    : { symbol, label: `${base} (${symbol})`, short: `${base} · USDT` };
+});
 
 const NEWS_TIMEFRAMES = ['5m', '15m', '30m', '1h', '4h'];
 
 export function formatCoinLabel(symbol) {
-  const found = FOCUSED_COINS.find(c => c.symbol === symbol);
-  return found ? found.label : symbol;
+  const found = FALLBACK_COINS.find(c => c.symbol === symbol);
+  if (found) return found.label;
+  const base = symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
+  return `${base} (${symbol})`;
 }
 
 const SAMPLE_BULLISH_NEWS = [
@@ -77,24 +97,32 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
 
   const signals = scanData?.signals || [];
   const newsItems = scanData?.news_items || [];
+  const coins = signals.length
+    ? signals.map(sig => ({
+        symbol: sig.symbol,
+        label: sig.name || formatCoinLabel(sig.symbol),
+        short: sig.short_name ? `${sig.name} · ${sig.short_name}` : (sig.name || sig.symbol),
+      }))
+    : FALLBACK_COINS;
+  const scanSymbols = scanData?.scan_symbols || coins.map(coin => coin.symbol);
 
   return (
     <div className="news-workspace">
       <section className="panel">
         <div className="section-heading">
           <div>
-            <span className="eyebrow">FOCUSED 3-ASSET NEWS + TECHNICAL SCANNER</span>
-            <h3>Analyze News Bot Scan · មាស (Gold) · Bitcoin · ETH</h3>
+            <span className="eyebrow">DYNAMIC USDT-M UNIVERSE NEWS + TECHNICAL SCANNER</span>
+            <h3>Analyze News Bot Scan · Dynamic USDT-M Universe</h3>
           </div>
           <Badge>{scanData ? `Scanned ${localTime(scanData.scanned_at)}` : 'Ready'}</Badge>
         </div>
         <p>
-          Scans news headlines and combines sentiment with {timeframe} technical indicators (EMA trend, RSI, MACD, ADX, Support/Resistance, and ATR) exclusively for{' '}
-          <strong>មាស / Gold (XAUTUSDT)</strong>, <strong>Bitcoin (BTCUSDT)</strong>, and <strong>ETH (ETHUSDT)</strong> to tell you when to <strong>BUY (ទិញ)</strong> and when to <strong>SELL (លក់)</strong>.
+          Scans news headlines and combines sentiment with {timeframe} technical indicators (EMA trend, RSI, MACD, ADX, Support/Resistance, and ATR) across{' '}
+          <strong>Binance USDT-M perpetual contracts</strong> discovered live from the exchange (top contracts by 24h volume by default) to tell you when to <strong>BUY (ទិញ)</strong> and when to <strong>SELL (លក់)</strong>.
         </p>
 
-        <div className="focused-coins-bar" role="group" aria-label="Focused 3 coins">
-          {FOCUSED_COINS.map(coin => (
+        <div className="focused-coins-bar" role="group" aria-label="Scan universe contracts">
+          {coins.map(coin => (
             <button
               key={coin.symbol}
               type="button"
@@ -179,7 +207,7 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
         </div>
 
         <ErrorBox error={error} />
-        {busy && <Busy>Scanning news sentiment and calculating BUY / SELL price levels for មាស (Gold), Bitcoin, and ETH...</Busy>}
+        {busy && <Busy>Scanning news sentiment and calculating BUY / SELL price levels for {scanSymbols.length} contracts...</Busy>}
         {scanData?.feed_warnings?.length > 0 && (
           <p className="muted">
             Feed status: {scanData.feed_warnings.join(' · ')} (Local technical analysis and custom/saved news remain active.)
@@ -217,7 +245,10 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
 
               <p>{sig.decision_summary}</p>
 
-              <EntryChecklist checklist={sig.checklist} direction={sig.checklist_direction} />
+              <div className="checklist-strength-row">
+                <EntryChecklist checklist={sig.checklist} direction={sig.checklist_direction} />
+                <BinanceStrength strength={sig.binance_strength} />
+              </div>
 
               <div className="signal-metrics-row">
                 <div>
@@ -328,7 +359,11 @@ export default function NewsScanner({ timeframe, onTimeframeChange, onSelectSymb
       <section className="panel">
         <div className="section-heading">
           <h3>Scanned News Headlines ({newsItems.length})</h3>
-          <Badge>មាស (XAUTUSDT) · BTCUSDT · ETHUSDT</Badge>
+          <Badge>
+            {scanSymbols.length > 5
+              ? `${scanSymbols.slice(0, 5).join(' · ')} +${scanSymbols.length - 5} more`
+              : scanSymbols.join(' · ')}
+          </Badge>
         </div>
         {newsItems.length ? (
           <div className="table-scroll">

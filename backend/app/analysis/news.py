@@ -1,10 +1,11 @@
-"""News sentiment scanner and combined News + Technical BUY/SELL decision engine for Gold (XAUTUSDT), Bitcoin (BTCUSDT), and Ethereum (ETHUSDT)."""
+"""News sentiment scanner and combined News + Technical BUY/SELL decision engine for any USDT-M perpetual contract."""
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 import re
 from xml.etree import ElementTree
 
-from app.schemas.markets import ASSET_METADATA, FOCUSED_SYMBOLS
+from app.schemas.markets import FALLBACK_SYMBOLS, asset_metadata
 
 ASSET_KEYWORDS: dict[str, tuple[str, ...]] = {
     "XAUTUSDT": (
@@ -19,7 +20,37 @@ ASSET_KEYWORDS: dict[str, tuple[str, ...]] = {
         "ethereum", "eth", "ether", "vitalik", "pectra", "dencun",
         "layer-2", "layer 2", "eth etf", "ethereum etf", "spot eth", "staking", "defi", "អ៊ីធើរៀម",
     ),
+    "BNBUSDT": ("bnb", "binance coin"),
+    "SOLUSDT": ("solana", "sol"),
+    "XRPUSDT": ("xrp", "ripple"),
+    "DOGEUSDT": ("dogecoin", "doge"),
+    "ADAUSDT": ("cardano", "ada"),
+    "AVAXUSDT": ("avalanche", "avax"),
+    "LINKUSDT": ("chainlink", "link"),
+    "DOTUSDT": ("polkadot", "dot"),
+    "LTCUSDT": ("litecoin", "ltc"),
+    "TRXUSDT": ("tron", "trx"),
+    "TONUSDT": ("toncoin", "ton"),
+    "SHIBUSDT": ("shiba inu", "shib"),
+    "SUIUSDT": ("sui",),
+    "APTUSDT": ("aptos", "apt"),
+    "ARBUSDT": ("arbitrum", "arb"),
+    "OPUSDT": ("optimism", "op"),
+    "NEARUSDT": ("near protocol", "near"),
+    "AAVEUSDT": ("aave",),
 }
+
+
+def symbol_keywords(symbol: str) -> tuple[str, ...]:
+    """Return matching keywords for any contract, falling back to its base asset."""
+    if symbol in ASSET_KEYWORDS:
+        return ASSET_KEYWORDS[symbol]
+    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    lowered = base.lower()
+    keywords = [lowered, symbol.lower()]
+    if lowered.startswith("1000") and len(lowered) > 4:
+        keywords.append(lowered[4:])
+    return tuple(dict.fromkeys(keywords))
 
 MACRO_KEYWORDS: tuple[str, ...] = (
     "fed", "federal reserve", "powell", "fomc", "rate cut", "rate hike",
@@ -150,16 +181,17 @@ def _contains_term(text_lower: str, term: str) -> bool:
     return bool(re.search(pattern, text_lower))
 
 
-def detect_assets(text: str) -> tuple[list[str], bool]:
-    """Identify which of the 3 focused assets (XAUTUSDT, BTCUSDT, ETHUSDT) a news item affects."""
+def detect_assets(text: str, symbols: Iterable[str] | None = None) -> tuple[list[str], bool]:
+    """Identify which contracts in the scanned universe a news item affects."""
+    universe = list(dict.fromkeys(symbols)) if symbols else list(FALLBACK_SYMBOLS)
     lower = text.lower()
     matched: list[str] = []
-    for symbol in FOCUSED_SYMBOLS:
-        if any(_contains_term(lower, kw) for kw in ASSET_KEYWORDS[symbol]):
+    for symbol in universe:
+        if any(_contains_term(lower, kw) for kw in symbol_keywords(symbol)):
             matched.append(symbol)
     is_macro = any(_contains_term(lower, kw) for kw in MACRO_KEYWORDS)
     if not matched and is_macro:
-        matched = list(FOCUSED_SYMBOLS)
+        matched = list(universe)
     return matched, is_macro
 
 
@@ -170,15 +202,17 @@ def analyze_news_item(
     published_at: str | None = None,
     url: str | None = None,
     forced_symbol: str | None = None,
+    universe: Iterable[str] | None = None,
 ) -> dict:
     """Score a single news headline/article for sentiment, catalysts, and asset impact."""
     combined_text = f"{title} {summary}".strip()
     lower = combined_text.lower()
-    matched_assets, is_macro = detect_assets(combined_text)
-    if forced_symbol and forced_symbol in FOCUSED_SYMBOLS and forced_symbol not in matched_assets:
+    universe_list = list(dict.fromkeys(universe)) if universe else None
+    matched_assets, is_macro = detect_assets(combined_text, universe_list)
+    if forced_symbol and forced_symbol not in matched_assets:
         matched_assets.append(forced_symbol)
     if not matched_assets:
-        matched_assets = list(FOCUSED_SYMBOLS)
+        matched_assets = list(universe_list) if universe_list else list(FALLBACK_SYMBOLS)
 
     bullish_hits: list[str] = []
     bearish_hits: list[str] = []
@@ -292,7 +326,7 @@ def parse_rss_xml(xml_text: str, source_name: str) -> list[dict]:
 
 
 def aggregate_asset_news(symbol: str, analyzed_items: list[dict]) -> dict:
-    """Aggregate all relevant news items for one asset (XAUTUSDT, BTCUSDT, or ETHUSDT)."""
+    """Aggregate all relevant news items for one contract."""
     relevant = [item for item in analyzed_items if symbol in item.get("matched_assets", [])]
     bullish = [item for item in relevant if item["sentiment"] == "BULLISH"]
     bearish = [item for item in relevant if item["sentiment"] == "BEARISH"]
@@ -422,7 +456,7 @@ def entry_checklist(direction: str, tech: dict, news_summary: dict, news_context
 
 def combine_news_and_technicals(symbol: str, news_summary: dict, tech: dict, news_context: dict | None = None) -> dict:
     """Combine News Sentiment + Technical Analysis to tell when to BUY and when to SELL."""
-    meta = ASSET_METADATA.get(symbol, {"name": symbol, "short": symbol, "khmer": symbol, "symbol": symbol})
+    meta = asset_metadata(symbol)
     news_sentiment = news_summary["sentiment"]
     news_score = float(news_summary["score"])
     has_news = news_summary["article_count"] > 0

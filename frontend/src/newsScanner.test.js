@@ -1,16 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { FOCUSED_COINS, formatCoinLabel } from './components/NewsScanner.jsx';
+import { FALLBACK_COINS, formatCoinLabel } from './components/NewsScanner.jsx';
 
-describe('Focused 3-coin universe and labels', () => {
-  it('contains only Gold (XAUTUSDT), Bitcoin (BTCUSDT), and Ethereum (ETHUSDT)', () => {
-    expect(FOCUSED_COINS.map(c => c.symbol)).toEqual(['XAUTUSDT', 'BTCUSDT', 'ETHUSDT']);
+describe('Dynamic universe fallback list and labels', () => {
+  it('provides a static fallback universe with more than the original three contracts', () => {
+    const symbols = FALLBACK_COINS.map(c => c.symbol);
+    expect(symbols).toEqual(expect.arrayContaining(['BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'SOLUSDT', 'BNBUSDT']));
+    expect(symbols.length).toBeGreaterThan(3);
   });
 
-  it('formats Khmer and English labels for the 3 coins', () => {
+  it('formats known and any discovered contract labels', () => {
     expect(formatCoinLabel('XAUTUSDT')).toContain('មាស');
     expect(formatCoinLabel('BTCUSDT')).toContain('Bitcoin');
     expect(formatCoinLabel('ETHUSDT')).toContain('Ethereum');
-    expect(formatCoinLabel('TESTUSDT')).toBe('TESTUSDT');
+    expect(formatCoinLabel('SOLUSDT')).toBe('SOL (SOLUSDT)');
+    expect(formatCoinLabel('TESTUSDT')).toBe('TEST (TESTUSDT)');
   });
 });
 

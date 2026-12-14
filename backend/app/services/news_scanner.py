@@ -1,4 +1,4 @@
-"""Service for scanning crypto/gold news feeds and combining with technical analysis for XAUTUSDT, BTCUSDT, and ETHUSDT."""
+"""Service for scanning crypto/gold news feeds and combining with technical analysis for any USDT-M perpetual contract."""
 
 import asyncio
 from datetime import UTC, datetime
@@ -17,8 +17,9 @@ from app.analysis.news import (
 from app.analysis.scoring import assess, summarize
 from app.indicators.engine import finite
 from app.schemas.candles import CandleQuery
-from app.schemas.markets import FOCUSED_SYMBOLS
+from app.schemas.markets import FALLBACK_SYMBOLS
 from app.schemas.news import NewsScanRequest
+from app.services.binance_strength import load_binance_strength
 from app.services.economic_calendar import economic_calendar, news_filter_context
 
 if TYPE_CHECKING:
@@ -200,8 +201,38 @@ async def _load_technical_summary(platform: "PlatformService", symbol: str, time
     }
 
 
+async def _resolve_scan_symbols(platform: "PlatformService", request: NewsScanRequest) -> list[str]:
+    """Choose scan targets: one requested contract or the top discovered contracts by volume."""
+    if request.symbol:
+        await platform.market.require_symbol(request.symbol)
+        return [request.symbol]
+    try:
+        universe = await platform.market.discover_contracts()
+        discovered = [contract.symbol for contract in universe.contracts]
+    except MarketDataError:
+        discovered = []
+    if not discovered:
+        discovered = list(FALLBACK_SYMBOLS)
+    limit = platform.config.news_scan_symbol_limit
+    if len(discovered) <= limit:
+        return discovered
+    priority = {symbol: index for index, symbol in enumerate(FALLBACK_SYMBOLS)}
+    try:
+        metrics = await platform.metrics()
+        rows = metrics.get("rows", {}) if isinstance(metrics, dict) else {}
+        ranked = sorted(
+            discovered,
+            key=lambda symbol: float((rows.get(symbol) or {}).get("volume") or 0.0),
+            reverse=True,
+        )
+        return ranked[:limit]
+    except Exception as exc:  # ranking is optional; never fail a scan over it
+        logger.warning("News scan ranking metrics unavailable: %s", exc)
+        return sorted(discovered, key=lambda symbol: priority.get(symbol, len(priority)))[:limit]
+
+
 async def run_news_scan(platform: "PlatformService", request: NewsScanRequest) -> dict:
-    """Scan news (live RSS + custom headlines) and compute BUY/SELL decisions for Gold, BTC, and ETH."""
+    """Scan news (live RSS + custom headlines) and compute BUY/SELL decisions for scan-universe contracts."""
     raw_items: list[dict] = []
     feed_warnings: list[str] = []
 
@@ -238,6 +269,8 @@ async def run_news_scan(platform: "PlatformService", request: NewsScanRequest) -
                         }
                     )
 
+    target_symbols = await _resolve_scan_symbols(platform, request)
+
     seen_titles: set[str] = set()
     analyzed_items: list[dict] = []
     for item in raw_items:
@@ -252,10 +285,10 @@ async def run_news_scan(platform: "PlatformService", request: NewsScanRequest) -
             published_at=item.get("published_at"),
             url=item.get("url"),
             forced_symbol=item.get("forced_symbol"),
+            universe=target_symbols,
         )
         analyzed_items.append(analyzed)
 
-    target_symbols = [request.symbol] if request.symbol in FOCUSED_SYMBOLS else list(FOCUSED_SYMBOLS)
     calendar = await economic_calendar(platform, allow_network=request.fetch_live_rss)
     news_context = news_filter_context(calendar)
     if calendar.get("warning"):
@@ -265,12 +298,13 @@ async def run_news_scan(platform: "PlatformService", request: NewsScanRequest) -
         tech = await _load_technical_summary(platform, sym, request.timeframe)
         news_agg = aggregate_asset_news(sym, analyzed_items)
         combined = combine_news_and_technicals(sym, news_agg, tech, news_context)
+        combined["binance_strength"] = await load_binance_strength(platform, sym, combined["action"])
         signals.append(combined)
 
     result = {
         "scanned_at": datetime.now(UTC).isoformat(),
         "timeframe": request.timeframe,
-        "focused_symbols": list(FOCUSED_SYMBOLS),
+        "scan_symbols": target_symbols,
         "signals": signals,
         "news_items": analyzed_items[:40],
         "feed_warnings": feed_warnings,

@@ -47,7 +47,15 @@ class Settings(BaseSettings):
     stream_queue_size: int = Field(default=32, ge=1, le=256)
     stream_reconnect_seconds: float = Field(default=1, ge=0.1, le=60)
     websocket_origins: list[str] = ["http://127.0.0.1:8000", "http://localhost:8000", "http://127.0.0.1:5173", "http://localhost:5173"]
-    allowed_symbols: list[str] = ["XAUTUSDT", "BTCUSDT", "ETHUSDT"]
+    # Optional explicit restriction. Empty (the default) means every active
+    # USDT-margined perpetual contract discovered from Binance USD-M is allowed.
+    allowed_symbols: list[str] = []
+    # When enabled and no custom HTTP transport is supplied, the adapter may use
+    # the bundled static fallback list/providers during geo-blocks or outages.
+    public_fallback_enabled: bool = True
+    # Bounded automatic news-scan universe (top contracts by 24h quote volume).
+    # A request that names a symbol always scans exactly that contract.
+    news_scan_symbol_limit: int = Field(default=12, ge=1, le=50)
 
     @field_validator("trading_enabled", mode="before")
     @classmethod

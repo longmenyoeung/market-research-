@@ -26,7 +26,11 @@ async def create_study(platform: "PlatformService", request: IndicatorStudyReque
     preferences = platform.preferences.model_copy(deep=True)
     higher_timeframes = request.higher_timeframes or higher_context(request.timeframe)
     base = None
-    production_fallback = bool(platform.config.allowed_symbols)
+    def fallback_allowed() -> bool:
+        return (platform.config.public_fallback_enabled and platform.market.fallback_active
+                and (not platform.config.allowed_symbols or request.symbol in platform.config.allowed_symbols))
+
+    production_fallback = fallback_allowed()
     if request.source == "live":
         # Current BUY/SELL eligibility always comes from the complete engine,
         # including fresh quotes, higher context, costs and data-quality checks.
@@ -37,6 +41,7 @@ async def create_study(platform: "PlatformService", request: IndicatorStudyReque
             quality = base["market_overview"]["quality"]
             config = IndicatorSettings.model_validate(base["parameters"]["indicators"])
         except MarketDataError:
+            production_fallback = fallback_allowed()
             if not production_fallback:
                 raise
             page = await platform.market.archive(CandleQuery(symbol=request.symbol, timeframe=request.timeframe, limit=1200))

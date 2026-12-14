@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: perplens-gold-btc-eth
+    name: perplens
     runtime: docker
     region: frankfurt
     plan: free

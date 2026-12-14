@@ -8,27 +8,49 @@ from app.analysis.news import (
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.candles import Candle
-from app.schemas.markets import FOCUSED_SYMBOLS
+from app.schemas.markets import FALLBACK_SYMBOLS, asset_metadata
 from app.storage.platform import PlatformStore
 
 
-def test_default_settings_restrict_to_three_focused_symbols():
+def test_default_settings_allow_dynamic_universe_with_static_fallback():
     cfg = Settings(_env_file=None)
-    assert cfg.allowed_symbols == ["XAUTUSDT", "BTCUSDT", "ETHUSDT"]
-    assert list(FOCUSED_SYMBOLS) == ["XAUTUSDT", "BTCUSDT", "ETHUSDT"]
+    assert cfg.allowed_symbols == []
+    assert cfg.public_fallback_enabled is True
+    assert cfg.news_scan_symbol_limit == 12
+    assert len(FALLBACK_SYMBOLS) > 3
+    assert {"BTCUSDT", "ETHUSDT", "XAUTUSDT", "SOLUSDT", "DOGEUSDT"}.issubset(FALLBACK_SYMBOLS)
 
 
-def test_discovery_filtering_keeps_only_gold_btc_eth():
+def test_discovery_without_allowlist_keeps_every_eligible_contract():
     cfg = Settings(_env_file=None)
     raw_symbols = [
         {"symbol": s, "baseAsset": s.replace("USDT", ""), "quoteAsset": "USDT",
-         "marginAsset": "USDT", "contractType": "PERPETUAL", "status": "TRADING"}
+            "marginAsset": "USDT", "contractType": "PERPETUAL", "status": "TRADING"}
         for s in ("DOGEUSDT", "SOLUSDT", "XAUTUSDT", "BTCUSDT", "ETHUSDT", "PEPEUSDT")
     ]
     contracts = parse_contracts({"symbols": raw_symbols})
     allowed = set(cfg.allowed_symbols)
-    filtered = [c for c in contracts if c.symbol in allowed]
-    assert [c.symbol for c in filtered] == ["BTCUSDT", "ETHUSDT", "XAUTUSDT"]
+    filtered = [c for c in contracts if not allowed or c.symbol in allowed]
+    assert [c.symbol for c in filtered] == [
+        "BTCUSDT", "DOGEUSDT", "ETHUSDT", "PEPEUSDT", "SOLUSDT", "XAUTUSDT",
+    ]
+    restricted = Settings(_env_file=None, allowed_symbols=["XAUTUSDT", "BTCUSDT"])
+    assert [c.symbol for c in contracts if c.symbol in set(restricted.allowed_symbols)] == ["BTCUSDT", "XAUTUSDT"]
+
+
+def test_fallback_universe_supports_any_discovered_contract():
+    from app.adapters.public_fallback import fallback_discovery, gate_contract, okx_inst_id, vision_symbol
+
+    discovery = fallback_discovery([])
+    assert discovery.count == len(FALLBACK_SYMBOLS)
+    assert {"SOLUSDT", "DOGEUSDT", "XAUTUSDT"}.issubset({c.symbol for c in discovery.contracts})
+    assert [c.symbol for c in fallback_discovery(["XAUTUSDT", "BTCUSDT", "ETHUSDT"]).contracts] == [
+        "BTCUSDT", "ETHUSDT", "XAUTUSDT",
+    ]
+    assert gate_contract("SOLUSDT") == "SOL_USDT"
+    assert gate_contract("XAUTUSDT") == "XAUT_USDT"
+    assert okx_inst_id("DOGEUSDT") == "DOGE-USDT-SWAP"
+    assert vision_symbol("PEPEUSDT") == "PEPEUSDT"
 
 
 def test_purge_unallowed_symbols_removes_other_coins(tmp_path):
@@ -90,6 +112,25 @@ def test_news_sentiment_and_khmer_gold_detection():
     eth_bull = analyze_news_item("Ethereum rallies on spot ETH ETF inflow and layer-2 institutional adoption")
     assert "ETHUSDT" in eth_bull["matched_assets"]
     assert eth_bull["sentiment"] == "BULLISH"
+
+
+def test_news_detection_and_display_metadata_support_any_contract():
+    from app.analysis.news import combine_news_and_technicals
+
+    assert asset_metadata("SOLUSDT")["base_asset"] == "SOL"
+    assert asset_metadata("TESTUSDT")["name"] == "TEST / USDT"
+
+    item = analyze_news_item("Solana rallies on strong demand", universe=["SOLUSDT", "DOGEUSDT"])
+    assert item["matched_assets"] == ["SOLUSDT"]
+
+    forced = analyze_news_item("Exchange lists a new perpetual contract", forced_symbol="NEWCOINUSDT",
+                               universe=["SOLUSDT"])
+    assert forced["matched_assets"] == ["NEWCOINUSDT"]
+
+    combined = combine_news_and_technicals("SOLUSDT", aggregate_asset_news("SOLUSDT", [item]),
+                                           {"available": False, "timeframe": "1h"})
+    assert combined["name"] == "SOL / USDT"
+    assert combined["short_name"] == "SOL"
 
 
 def test_rss_xml_parser_extracts_items_safely():

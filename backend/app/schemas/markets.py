@@ -8,13 +8,32 @@ ELIGIBILITY_NOTICE = (
     "has not been verified. Public-data access does not establish legal or account eligibility."
 )
 
-FOCUSED_SYMBOLS: tuple[str, ...] = ("XAUTUSDT", "BTCUSDT", "ETHUSDT")
+# Offline/static fallback universe used only when live Binance USD-M discovery is
+# unavailable. The live universe is every active USDT-quoted USDT-margined
+# perpetual contract returned by exchangeInfo; this list is never an allowlist.
+# Ordered by liquidity priority so bounded scans (for example the default top
+# 12 news-scan symbols) pick sensible contracts during a provider outage.
+FALLBACK_SYMBOLS: tuple[str, ...] = (
+    "BTCUSDT", "ETHUSDT", "XAUTUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT",
+    "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT", "LTCUSDT",
+    "TRXUSDT", "TONUSDT", "SHIBUSDT", "SUIUSDT", "APTUSDT", "ARBUSDT",
+    "OPUSDT", "NEARUSDT", "AAVEUSDT",
+)
 
 ASSET_METADATA: dict[str, dict[str, str]] = {
     "XAUTUSDT": {"name": "មាស / Gold", "short": "GOLD", "khmer": "មាស", "symbol": "XAUTUSDT", "base_asset": "XAUT"},
     "BTCUSDT": {"name": "Bitcoin", "short": "BTC", "khmer": "ប៊ីតខوين", "symbol": "BTCUSDT", "base_asset": "BTC"},
     "ETHUSDT": {"name": "Ethereum", "short": "ETH", "khmer": "អ៊ីធើរៀម", "symbol": "ETHUSDT", "base_asset": "ETH"},
 }
+
+
+def asset_metadata(symbol: str) -> dict[str, str]:
+    """Return display metadata for any contract, generating a label for unknown symbols."""
+    known = ASSET_METADATA.get(symbol)
+    if known is not None:
+        return known
+    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    return {"name": f"{base} / USDT", "short": base, "khmer": base, "symbol": symbol, "base_asset": base}
 
 
 class Contract(BaseModel):

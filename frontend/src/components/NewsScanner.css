@@ -226,3 +226,17 @@
 .entry-checklist li.pass svg { color: var(--mint); }
 .entry-checklist li.fail svg { color: var(--red); }
 
+/* Binance strength score, shown next to the checklist */
+.checklist-strength-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; align-items: start; }
+.checklist-strength-row .entry-checklist { margin: 10px 0; }
+.binance-strength { background: #0d151c; border: 1px solid #25313b; border-radius: 7px; padding: 10px 12px; margin: 10px 0; }
+.binance-strength ul { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.binance-strength li { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 11px; }
+.binance-strength li strong { text-transform: capitalize; }
+.binance-strength li span { color: #8fa6b5; }
+.binance-strength li.unavailable { opacity: 0.55; }
+.strength-score { font-family: 'Manrope', sans-serif; font-size: 20px; color: #91a8ba; }
+.strength-score.positive { color: var(--mint); }
+.strength-score.negative { color: var(--red); }
+@media (max-width: 900px) { .checklist-strength-row { grid-template-columns: 1fr; } }
+

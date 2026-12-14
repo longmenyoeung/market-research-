@@ -78,7 +78,7 @@ async function setup(page,{offline=false,saved=false,keyRequired=false,restQuali
     buy_plan:{side:'LONG',entry:100,entry_zone:[99,101],stop:95,targets:[105,110,115],when_to_buy:'Enter BUY near 100 while bullish news holds.'},
     sell_plan:{side:'SHORT',entry:100,entry_zone:[99,101],stop:105,targets:[95,90,85],when_to_sell:'Enter SELL near 100 while bearish news holds.'}
    }));
-   return route.fulfill({json:{scanned_at:new Date().toISOString(),timeframe:'1h',focused_symbols:['XAUTUSDT','BTCUSDT','ETHUSDT'],signals,news_items:[{title:'Gold and Bitcoin surge on ETF inflows',matched_assets:['XAUTUSDT','BTCUSDT'],sentiment:bearish?'BEARISH':'BULLISH',score:bearish?-50:55,impact:'HIGH',reason:'Matched catalyst',source:'TestRSS',published_at:new Date().toISOString()}],feed_warnings:[],manual_only:true}});
+   return route.fulfill({json:{scanned_at:new Date().toISOString(),timeframe:'1h',scan_symbols:['XAUTUSDT','BTCUSDT','ETHUSDT'],signals,news_items:[{title:'Gold and Bitcoin surge on ETF inflows',matched_assets:['XAUTUSDT','BTCUSDT'],sentiment:bearish?'BEARISH':'BULLISH',score:bearish?-50:55,impact:'HIGH',reason:'Matched catalyst',source:'TestRSS',published_at:new Date().toISOString()}],feed_warnings:[],manual_only:true}});
   }
   if(path==='/api/v1/planner')return route.fulfill({json:{risk_budget:10,quantity:1.95,notional:195,net_reward_to_risk:1.9,potential_loss:10,potential_profit:19,gross_reward_to_risk:2,violations:[],assumptions:['SYNTHETIC TEST RESULT'],constraint_source:'test fixture',inputs:request.postDataJSON()}});
   return route.fulfill({status:404,json:{error:{message:'Unexpected test request'}}});
@@ -489,11 +489,11 @@ test('a drawn current entry disappears when the live feed becomes stale',async({
  expect(errors).toEqual([]);
 });
 
-test('news bot scanner analyzes Gold, Bitcoin, and ETH news and tells when to BUY and SELL',async({page})=>{
+test('news bot scanner analyzes scan-universe news and tells when to BUY and SELL',async({page})=>{
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await setup(page);await page.goto('/');
  await page.getByRole('button',{name:'News bot scan',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Analyze News Bot Scan · មាស (Gold) · Bitcoin · ETH'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Analyze News Bot Scan · Dynamic USDT-M Universe'})).toBeVisible();
  for(const sym of ['XAUTUSDT','BTCUSDT','ETHUSDT']){
   await expect(page.getByTestId(`news-card-${sym}`)).toBeVisible();
   await expect(page.getByTestId(`signal-action-${sym}`)).toContainText('BUY');

@@ -20,6 +20,7 @@ class MarketDataService:
     def __init__(self, provider: MarketDataProvider, repository: CandleRepository, settings: Settings) -> None:
         self.provider, self.repository = provider, repository
         self.allowed_symbols = set(settings.allowed_symbols)
+        self.fallback_enabled = settings.public_fallback_enabled
         self.closed_candle_listeners: list[Callable[[str, str], None]] = []
         self.analysis_windows: OrderedDict[tuple, CandleResponse] = OrderedDict()
         self.analysis_dirty: set[tuple[str,str]] = set()
@@ -29,6 +30,11 @@ class MarketDataService:
                                                 settings.discovery_failure_cooldown_seconds)
         self.candles = AsyncTTLCache[CandleResponse](settings.candle_ttl_seconds,
                                                    settings.cache_max_entries, settings.max_pending_requests)
+
+    @property
+    def fallback_active(self) -> bool:
+        """True when fallback processing is enabled and the provider is in fallback mode."""
+        return self.fallback_enabled and bool(getattr(self.provider, "fallback_active", False))
 
     async def discover_contracts(self) -> DiscoveryResponse:
         result = await self.discovery.get("universe", self.discovery_loader.load)
@@ -116,7 +122,7 @@ class MarketDataService:
     async def archive(self, query: CandleQuery) -> StoredCandles:
         candles = await self.repository.read(query)
         duration = INTERVAL_MS[query.timeframe]
-        if self.allowed_symbols and query.symbol in self.allowed_symbols:
+        if self.fallback_active and (not self.allowed_symbols or query.symbol in self.allowed_symbols):
             candles = continuous_tail(candles, duration)
             min_required = min(query.limit, 250)
             if len(candles) < min_required:

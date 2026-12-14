@@ -15,6 +15,7 @@ from app.indicators.engine import calculate, finite, frame, series_payload, snap
 from app.market_data.cache import AsyncTTLCache
 from app.market_data.service import MarketDataService
 from app.schemas.candles import CandleQuery, INTERVAL_MS
+from app.schemas.markets import FALLBACK_SYMBOLS
 from app.schemas.platform import AnalysisRequest, Preferences, ScanFilter, Watchlist
 from app.storage.platform import PlatformRepository
 
@@ -525,7 +526,9 @@ class PlatformService:
         selected = [r for r in rows if passes(r)]
         known = [r for r in selected if r.get(filters.sort) is not None]; missing = [r for r in selected if r.get(filters.sort) is None]
         known.sort(key=lambda r:r[filters.sort], reverse=filters.descending)
-        universe_symbols = [r["symbol"] for r in rows] or (list(self.config.allowed_symbols) if self.config.allowed_symbols else [])
+        universe_symbols = [r["symbol"] for r in rows] or (
+            list(self.config.allowed_symbols) if self.config.allowed_symbols else list(FALLBACK_SYMBOLS)
+        )
         return {**state, "rows": known+missing, "universe_symbols": universe_symbols,
                 "displayed": len(selected), "overview": overview,
                 "notice": "All eligible contracts appear by default. Experimental scores are not probabilities. Older scan rows are downgraded to NO TRADE."}
